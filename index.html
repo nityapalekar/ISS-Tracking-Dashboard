@@ -886,6 +886,7 @@
             isFollowMode: false,
             showTrack: true,
             events: [],
+            isFirstUpdate: true,
         };
 
         // ==================== DOM ELEMENTS ====================
@@ -953,58 +954,78 @@
         const API = {
             fetchISSPosition: async () => {
                 try {
-                    const response = await fetch('https://api.open-notify.org/iss-now.json', { timeout: CONFIG.API_TIMEOUT });
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), CONFIG.API_TIMEOUT);
+                    const response = await fetch('https://api.open-notify.org/iss-now.json', { signal: controller.signal });
+                    clearTimeout(timeoutId);
                     if (!response.ok) throw new Error('Open Notify API error');
                     const data = await response.json();
+                    if (!data.iss_position || !data.timestamp) throw new Error('Invalid data format');
                     state.apiStatus.openNotify = 'ok';
                     return {
                         lat: parseFloat(data.iss_position.latitude),
                         lon: parseFloat(data.iss_position.longitude),
                         timestamp: data.timestamp,
+                        altitude: data.altitude || null,
+                        velocity: data.velocity || null,
                     };
                 } catch (error) {
                     state.apiStatus.openNotify = 'error';
-                    logEvent('Open Notify API unavailable', 'warning');
+                    logEvent(`Open Notify failed: ${error.name === 'AbortError' ? 'timeout' : error.message}`, 'warning');
                     return null;
                 }
             },
 
             fetchRichTelemetry: async () => {
                 try {
-                    const response = await fetch('https://api.wheretheiss.at/v1/satellites/25544', { timeout: CONFIG.API_TIMEOUT });
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), CONFIG.API_TIMEOUT);
+                    const response = await fetch('https://api.wheretheiss.at/v1/satellites/25544', { signal: controller.signal });
+                    clearTimeout(timeoutId);
                     if (!response.ok) throw new Error('Where The ISS At API error');
                     const data = await response.json();
+                    if (!data.latitude || !data.longitude) throw new Error('Invalid position data');
                     state.apiStatus.whereISS = 'ok';
+                    // Convert ISO timestamp to seconds, or use Unix timestamp if already provided
+                    let timestamp = data.timestamp;
+                    if (typeof timestamp === 'string') {
+                        timestamp = Math.floor(new Date(timestamp).getTime() / 1000);
+                    }
                     return {
-                        lat: data.latitude,
-                        lon: data.longitude,
-                        altitude: data.altitude,
-                        velocity: data.velocity,
-                        visibility: data.visibility,
-                        timestamp: new Date(data.timestamp).getTime() / 1000,
+                        lat: parseFloat(data.latitude),
+                        lon: parseFloat(data.longitude),
+                        altitude: parseFloat(data.altitude || 0),
+                        velocity: parseFloat(data.velocity || 0),
+                        visibility: data.visibility || 'unknown',
+                        timestamp: timestamp,
                     };
                 } catch (error) {
                     state.apiStatus.whereISS = 'error';
-                    logEvent('Where The ISS At API unavailable', 'warning');
+                    logEvent(`Where ISS failed: ${error.name === 'AbortError' ? 'timeout' : error.message}`, 'warning');
                     return null;
                 }
             },
 
             fetchCrew: async () => {
                 try {
-                    const response = await fetch('https://api.open-notify.org/astros.json', { timeout: CONFIG.API_TIMEOUT });
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), CONFIG.API_TIMEOUT);
+                    const response = await fetch('https://api.open-notify.org/astros.json', { signal: controller.signal });
+                    clearTimeout(timeoutId);
                     if (!response.ok) throw new Error('Astronaut API error');
                     const data = await response.json();
+                    if (!data.people || !Array.isArray(data.people)) throw new Error('Invalid crew data format');
                     state.apiStatus.astronauts = 'ok';
                     
-                    const issAstronauts = data.people.filter(p => p.craft === 'ISS');
-                    return issAstronauts.map(p => ({
-                        name: p.name,
-                        craft: p.craft,
+                    // Filter for ISS crew. ISS crew have craft === 'ISS', others are on Soyuz or other crafts
+                    const issAstronauts = data.people.filter(p => p.craft === 'ISS' || p.craft === 'Soyuz MS-24' || p.craft === 'Soyuz MS-25');
+                    return issAstronauts.slice(0, 10).map(p => ({
+                        name: p.name || 'Unknown',
+                        craft: p.craft || 'ISS',
                     }));
                 } catch (error) {
                     state.apiStatus.astronauts = 'error';
-                    logEvent('Crew data unavailable', 'warning');
+                    logEvent(`Crew fetch failed: ${error.name === 'AbortError' ? 'timeout' : error.message}`, 'warning');
                     return [];
                 }
             },
@@ -1037,6 +1058,12 @@
             },
 
             updateISSMarker: (lat, lon, isInitial = false) => {
+                // Validate coordinates
+                if (typeof lat !== 'number' || typeof lon !== 'number' || isNaN(lat) || isNaN(lon)) {
+                    logEvent('Invalid coordinates received', 'warning');
+                    return;
+                }
+
                 const markerIcon = L.icon({
                     iconUrl: 'data:image/svg+xml;base64,' + btoa(`
                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
@@ -1066,8 +1093,10 @@
                     DOM.issMarker.bindPopup(`<div style="color: #00d9ff; text-align: center; font-weight: 600;">ISS Live Position</div>`);
                 }
 
-                if (isInitial || CONFIG.AUTO_CENTER_ENABLED) {
+                // Only center on initial load, not on every update
+                if (isInitial && state.isFirstUpdate) {
                     DOM.map.setView([lat, lon], DOM.map.getZoom());
+                    state.isFirstUpdate = false;
                 }
 
                 if (state.isFollowMode) {
@@ -1076,17 +1105,25 @@
             },
 
             updateTrack: (positions) => {
-                // Remove old track layer
+                if (!state.showTrack || !positions || positions.length < 2) return;
+
+                // Remove old track layers
                 DOM.map.eachLayer(layer => {
                     if (layer instanceof L.Polyline && layer !== DOM.issMarker) {
                         DOM.map.removeLayer(layer);
                     }
                 });
 
-                if (!state.showTrack || positions.length < 2) return;
+                // Validate and filter positions
+                const validPositions = positions.filter(p => 
+                    p && typeof p.lat === 'number' && typeof p.lon === 'number' && 
+                    !isNaN(p.lat) && !isNaN(p.lon)
+                );
+
+                if (validPositions.length < 2) return;
 
                 // Draw past track
-                const pastPositions = positions.slice(0, -1).map(p => [p.lat, p.lon]);
+                const pastPositions = validPositions.slice(0, -1).map(p => [p.lat, p.lon]);
                 if (pastPositions.length > 1) {
                     L.polyline(pastPositions, {
                         color: CONFIG.TRACK_COLOR_PAST,
@@ -1097,7 +1134,7 @@
                 }
 
                 // Draw current segment
-                const currentPair = positions.slice(-2).map(p => [p.lat, p.lon]);
+                const currentPair = validPositions.slice(-2).map(p => [p.lat, p.lon]);
                 if (currentPair.length === 2) {
                     L.polyline(currentPair, {
                         color: CONFIG.TRACK_COLOR_PRESENT,
@@ -1111,34 +1148,51 @@
         // ==================== DATA UPDATES ====================
         const DataUpdater = {
             update: async () => {
-                // Fetch position
-                const richData = await API.fetchRichTelemetry();
-                if (!richData) {
-                    const basicData = await API.fetchISSPosition();
-                    if (!basicData) {
+                try {
+                    // Try rich telemetry first (better data)
+                    let position = await API.fetchRichTelemetry();
+                    if (!position) {
+                        // Fallback to basic position
+                        position = await API.fetchISSPosition();
+                    }
+                    if (!position) {
                         updateAPIStatus();
+                        logEvent('All position APIs failed', 'error');
                         return;
                     }
-                    state.currentPosition = basicData;
-                } else {
-                    state.currentPosition = richData;
+
+                    // Validate position data
+                    if (!position.lat || !position.lon || isNaN(position.lat) || isNaN(position.lon)) {
+                        logEvent('Invalid position data received', 'warning');
+                        return;
+                    }
+
+                    state.currentPosition = position;
+
+                    // Store in history (avoid duplicates very close together)
+                    if (state.positionHistory.length === 0 || 
+                        Utils.calculateDistance(state.positionHistory[state.positionHistory.length - 1].lat,
+                                               state.positionHistory[state.positionHistory.length - 1].lon,
+                                               position.lat, position.lon) > 0.01) {
+                        state.positionHistory.push(state.currentPosition);
+                        if (state.positionHistory.length > CONFIG.POSITION_HISTORY_LIMIT) {
+                            state.positionHistory.shift();
+                        }
+                    }
+
+                    state.lastUpdate = Utils.getCurrentTime();
+
+                    // Update UI
+                    const isInitial = state.positionHistory.length === 1;
+                    MapManager.updateISSMarker(position.lat, position.lon, isInitial);
+                    MapManager.updateTrack(state.positionHistory);
+                    updateStats();
+                    updateAPIStatus();
+
+                    logEvent('Position updated', 'info');
+                } catch (error) {
+                    logEvent(`Update error: ${error.message}`, 'error');
                 }
-
-                // Store in history
-                state.positionHistory.push(state.currentPosition);
-                if (state.positionHistory.length > CONFIG.POSITION_HISTORY_LIMIT) {
-                    state.positionHistory.shift();
-                }
-
-                state.lastUpdate = Utils.getCurrentTime();
-
-                // Update UI
-                MapManager.updateISSMarker(state.currentPosition.lat, state.currentPosition.lon);
-                MapManager.updateTrack(state.positionHistory);
-                updateStats();
-                updateAPIStatus();
-
-                logEvent('Position updated', 'info');
             },
 
             updateCrew: async () => {
@@ -1151,13 +1205,21 @@
         // ==================== UI UPDATES ====================
         const updateStats = () => {
             const pos = state.currentPosition;
-            if (!pos) return;
+            if (!pos) {
+                DOM.statLat.textContent = '--';
+                DOM.statLon.textContent = '--';
+                DOM.statAlt.textContent = '--';
+                DOM.statVel.textContent = '--';
+                DOM.statTime.textContent = '--:--:--';
+                return;
+            }
 
-            DOM.statLat.textContent = Utils.formatCoord(pos.lat);
-            DOM.statLon.textContent = Utils.formatCoord(pos.lon);
-            DOM.statAlt.textContent = pos.altitude ? pos.altitude.toFixed(1) : '--';
-            DOM.statVel.textContent = pos.velocity ? pos.velocity.toFixed(2) : '--';
-            DOM.statTime.textContent = Utils.formatTime(pos.timestamp * 1000);
+            // Validate and format coordinates
+            DOM.statLat.textContent = typeof pos.lat === 'number' ? Utils.formatCoord(pos.lat) : '--';
+            DOM.statLon.textContent = typeof pos.lon === 'number' ? Utils.formatCoord(pos.lon) : '--';
+            DOM.statAlt.textContent = (pos.altitude && typeof pos.altitude === 'number') ? pos.altitude.toFixed(1) : '--';
+            DOM.statVel.textContent = (pos.velocity && typeof pos.velocity === 'number') ? pos.velocity.toFixed(2) : '--';
+            DOM.statTime.textContent = pos.timestamp ? Utils.formatTime(pos.timestamp * 1000) : '--:--:--';
             DOM.mapOverlayCoords.textContent = `${Utils.formatCoord(pos.lat)}°, ${Utils.formatCoord(pos.lon)}°`;
 
             // Orbital metrics
@@ -1165,14 +1227,26 @@
             DOM.statVisibility.textContent = pos.visibility || 'calculating';
             DOM.statInc.textContent = '51.6'; // ISS inclination
             
-            // Calculate distance
+            // Calculate distance traveled
             if (state.positionHistory.length > 1) {
-                const prev = state.positionHistory[state.positionHistory.length - 2];
-                const dist = Utils.calculateDistance(prev.lat, prev.lon, pos.lat, pos.lon);
-                DOM.statDist.textContent = dist.toFixed(1);
+                try {
+                    const prev = state.positionHistory[state.positionHistory.length - 2];
+                    if (prev && typeof prev.lat === 'number' && typeof prev.lon === 'number') {
+                        const dist = Utils.calculateDistance(prev.lat, prev.lon, pos.lat, pos.lon);
+                        DOM.statDist.textContent = dist.toFixed(1);
+                    }
+                } catch (e) {
+                    DOM.statDist.textContent = '--';
+                }
             }
 
-            DOM.quickSpeed.textContent = pos.velocity ? `${(pos.velocity * 1000).toFixed(0)} km/h` : '--';
+            // Ground speed conversion
+            if (pos.velocity && typeof pos.velocity === 'number') {
+                DOM.quickSpeed.textContent = `${(pos.velocity * 1000).toFixed(0)} km/h`;
+            } else {
+                DOM.quickSpeed.textContent = '--';
+            }
+            
             DOM.quickData.textContent = state.positionHistory.length;
 
             // Update last update time
@@ -1180,20 +1254,25 @@
         };
 
         const updateCrewDisplay = () => {
-            if (state.crewData.length === 0) {
+            if (!state.crewData || state.crewData.length === 0) {
                 DOM.crewGrid.innerHTML = `<div style="text-align: center; color: var(--text-secondary); padding: 1rem; font-size: 0.85rem;">No crew data available</div>`;
                 return;
             }
 
-            DOM.crewGrid.innerHTML = state.crewData.map(member => `
-                <div class="crew-card">
-                    <div class="crew-avatar">${Utils.getInitials(member.name)}</div>
-                    <div class="crew-info">
-                        <div class="crew-name">${member.name}</div>
-                        <div class="crew-status">Active</div>
+            try {
+                DOM.crewGrid.innerHTML = state.crewData.map(member => `
+                    <div class="crew-card">
+                        <div class="crew-avatar">${Utils.getInitials(member.name || 'Unknown')}</div>
+                        <div class="crew-info">
+                            <div class="crew-name">${(member.name || 'Unknown').substring(0, 20)}</div>
+                            <div class="crew-status">Active</div>
+                        </div>
                     </div>
-                </div>
-            `).join('');
+                `).join('');
+            } catch (error) {
+                logEvent(`Crew display error: ${error.message}`, 'error');
+                DOM.crewGrid.innerHTML = `<div style="color: var(--accent-amber);">Error loading crew</div>`;
+            }
         };
 
         const updateAPIStatus = () => {
@@ -1206,16 +1285,19 @@
             const time = new Date().toLocaleTimeString();
             const event = { message, type, time };
             state.events.push(event);
-            if (state.events.length > 10) state.events.shift();
+            if (state.events.length > 15) state.events.shift();
 
-            DOM.eventLog.innerHTML = state.events.map(e => `
-                <div class="event-item">
-                    <span class="event-time">${e.time}</span>
-                    <span class="event-text">${e.message}</span>
-                </div>
-            `).join('');
-            
-            DOM.eventLog.scrollTop = DOM.eventLog.scrollHeight;
+            try {
+                DOM.eventLog.innerHTML = state.events.map(e => `
+                    <div class="event-item">
+                        <span class="event-time">${e.time}</span>
+                        <span class="event-text">${e.message}</span>
+                    </div>
+                `).join('');
+                DOM.eventLog.scrollTop = DOM.eventLog.scrollHeight;
+            } catch (error) {
+                console.error('Event log error:', error);
+            }
         };
 
         // ==================== EVENT LISTENERS ====================
@@ -1244,27 +1326,54 @@
         // ==================== INITIALIZATION ====================
         const orbPulse = {
             map: DOM.map,
+            updateInterval: null,
+            crewInterval: null,
             async init() {
-                MapManager.init();
-                logEvent('System initialized', 'info');
-                logEvent('Connecting to telemetry endpoints...', 'info');
+                try {
+                    MapManager.init();
+                    logEvent('System initialized', 'info');
+                    logEvent('Connecting to telemetry endpoints...', 'info');
 
-                // Initial fetch
-                await DataUpdater.update();
-                await DataUpdater.updateCrew();
+                    // Initial fetch with retry
+                    let attempts = 0;
+                    while (attempts < 3 && !state.currentPosition) {
+                        await DataUpdater.update();
+                        if (!state.currentPosition) {
+                            attempts++;
+                            if (attempts < 3) {
+                                logEvent(`Retry attempt ${attempts}...`, 'warning');
+                                await new Promise(resolve => setTimeout(resolve, 1000));
+                            }
+                        }
+                    }
 
-                // Set up intervals
-                setInterval(() => DataUpdater.update(), CONFIG.UPDATE_INTERVAL);
-                setInterval(() => DataUpdater.updateCrew(), 60000); // Update crew every minute
+                    await DataUpdater.updateCrew();
 
-                logEvent('Signal acquired', 'info');
+                    // Set up intervals for continuous updates
+                    this.updateInterval = setInterval(() => DataUpdater.update(), CONFIG.UPDATE_INTERVAL);
+                    this.crewInterval = setInterval(() => DataUpdater.updateCrew(), 60000);
+
+                    logEvent('Signal acquired', 'info');
+                } catch (error) {
+                    logEvent(`Initialization failed: ${error.message}`, 'error');
+                    console.error('Init error:', error);
+                }
             },
+            destroy() {
+                if (this.updateInterval) clearInterval(this.updateInterval);
+                if (this.crewInterval) clearInterval(this.crewInterval);
+            }
         };
 
-        // Start application
-        window.addEventListener('load', () => {
+        // Start application when DOM is ready
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => orbPulse.init());
+        } else {
             orbPulse.init();
-        });
+        }
+
+        // Cleanup on page unload
+        window.addEventListener('beforeunload', () => orbPulse.destroy());
     </script>
 </body>
 </html>
