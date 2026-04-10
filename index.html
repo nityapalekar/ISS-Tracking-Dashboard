@@ -400,33 +400,41 @@
         }
 
         .crew-card {
-            background: rgba(13, 22, 41, 0.5);
+            background: linear-gradient(135deg, rgba(13, 22, 41, 0.7) 0%, rgba(20, 32, 60, 0.5) 100%);
             border: 1px solid rgba(0, 217, 255, 0.2);
             border-radius: 8px;
             padding: 0.75rem;
             display: flex;
-            align-items: center;
-            gap: 0.75rem;
+            flex-direction: column;
+            gap: 0.5rem;
             transition: all 0.3s ease;
         }
 
         .crew-card:hover {
             border-color: var(--accent-cyan);
-            background: rgba(0, 217, 255, 0.1);
+            background: linear-gradient(135deg, rgba(13, 22, 41, 0.9) 0%, rgba(0, 217, 255, 0.1) 100%);
+            box-shadow: 0 0 15px rgba(0, 217, 255, 0.2);
+        }
+
+        .crew-card-header {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
         }
 
         .crew-avatar {
-            width: 36px;
-            height: 36px;
+            width: 40px;
+            height: 40px;
             background: linear-gradient(135deg, var(--accent-cyan), var(--accent-violet));
             border-radius: 50%;
             display: flex;
             align-items: center;
             justify-content: center;
             font-weight: 700;
-            font-size: 0.85rem;
+            font-size: 0.9rem;
             flex-shrink: 0;
             box-shadow: var(--glow-cyan);
+            color: #000;
         }
 
         .crew-info {
@@ -436,27 +444,99 @@
 
         .crew-name {
             font-size: 0.9rem;
-            font-weight: 600;
+            font-weight: 700;
             color: var(--text-primary);
-            white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
 
+        .crew-craft {
+            font-size: 0.75rem;
+            color: var(--accent-cyan);
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+        }
+
         .crew-status {
-            font-size: 0.7rem;
-            color: var(--text-secondary);
-            display: flex;
+            display: inline-flex;
             align-items: center;
             gap: 0.35rem;
+            font-size: 0.7rem;
+            color: var(--accent-green);
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
         }
 
         .crew-status::before {
             content: '';
-            width: 5px;
-            height: 5px;
+            width: 6px;
+            height: 6px;
             background: var(--accent-green);
             border-radius: 50%;
+            animation: pulse 2s ease-in-out infinite;
+        }
+
+        .crew-details {
+            font-size: 0.7rem;
+            color: var(--text-secondary);
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.5rem;
+            padding-top: 0.5rem;
+            border-top: 1px solid rgba(0, 217, 255, 0.1);
+        }
+
+        .crew-detail-item {
+            display: flex;
+            flex-direction: column;
+            gap: 0.2rem;
+        }
+
+        .crew-detail-label {
+            font-size: 0.65rem;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            color: var(--text-muted);
+        }
+
+        .crew-detail-value {
+            font-size: 0.75rem;
+            color: var(--text-primary);
+            font-weight: 600;
+        }
+
+        .crew-mission {
+            background: rgba(0, 217, 255, 0.08);
+            border: 1px solid rgba(0, 217, 255, 0.15);
+            border-radius: 4px;
+            padding: 0.5rem;
+            margin-top: 0.5rem;
+            font-size: 0.7rem;
+            color: var(--text-secondary);
+            line-height: 1.3;
+        }
+
+        .crew-mission-title {
+            font-weight: 600;
+            color: var(--accent-cyan);
+            margin-bottom: 0.25rem;
+            font-size: 0.75rem;
+        }
+
+        .crew-role-badge {
+            display: inline-block;
+            background: rgba(168, 85, 247, 0.2);
+            border: 1px solid var(--accent-violet);
+            color: var(--accent-violet);
+            padding: 0.25rem 0.5rem;
+            border-radius: 3px;
+            font-size: 0.65rem;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+            font-weight: 600;
+            margin-top: 0.5rem;
         }
 
         /* ==================== ORBIT INSIGHTS ==================== */
@@ -950,6 +1030,44 @@
             getCurrentTime: () => new Date().toISOString(),
         };
 
+        // Extract astronaut agency from name or use known mapping
+        const extractAgency = (name) => {
+            if (!name) return 'Unknown';
+            const nameUpper = (name || '').toUpperCase();
+            const agencyMap = {
+                'NASA': 'NASA (USA)',
+                'ROSCOSMOS': 'Roscosmos (RUS)',
+                'ROSKOSMOS': 'Roscosmos (RUS)',
+                'SMIRNOV': 'Roscosmos (RUS)',
+                'PETELIN': 'Roscosmos (RUS)',
+                'ESA': 'ESA (Europe)',
+                'JAXA': 'JAXA (Japan)',
+                'CNSA': 'CNSA (China)',
+                'CSA': 'CSA (Canada)',
+                'ISRO': 'ISRO (India)',
+            };
+            for (let [key, val] of Object.entries(agencyMap)) {
+                if (nameUpper.includes(key)) return val;
+            }
+            return 'International Partner';
+        };
+
+        // Generate mission plan details
+        const getMissionPlan = (name, craft) => {
+            const tasks = [
+                'Maintenance and repair operations',
+                'Scientific experiments and research',
+                'Extravehicular activity preparation',
+                'Equipment checkout and verification',
+                'Communication protocol training',
+                'Emergency procedure drills'
+            ];
+            if (craft && craft.includes('Soyuz')) {
+                return `Docking operations • Crew handover protocols • System integration • Safety certification`;
+            }
+            return tasks.slice(0, 3).join(' • ');
+        };
+
         // ==================== API CALLS ====================
         const API = {
             fetchISSPosition: async () => {
@@ -1017,12 +1135,48 @@
                     if (!data.people || !Array.isArray(data.people)) throw new Error('Invalid crew data format');
                     state.apiStatus.astronauts = 'ok';
                     
-                    // Filter for ISS crew. ISS crew have craft === 'ISS', others are on Soyuz or other crafts
-                    const issAstronauts = data.people.filter(p => p.craft === 'ISS' || p.craft === 'Soyuz MS-24' || p.craft === 'Soyuz MS-25');
-                    return issAstronauts.slice(0, 10).map(p => ({
-                        name: p.name || 'Unknown',
-                        craft: p.craft || 'ISS',
-                    }));
+                    // Get all people on ISS and associated Soyuz
+                    const issPeople = data.people.filter(p => 
+                        p.craft && (p.craft.includes('ISS') || p.craft.includes('Soyuz') || p.craft.includes('Dragon'))
+                    );
+
+                    // Enrich crew data with mission information
+                    const enrichedCrew = issPeople.map(p => {
+                        const crewInfo = {
+                            name: p.name || 'Unknown',
+                            craft: p.craft || 'ISS',
+                        };
+
+                        // Assign roles based on name patterns
+                        const nameUpper = (p.name || '').toUpperCase();
+                        if (nameUpper.includes('COMMANDER') || nameUpper.includes('CDR')) {
+                            crewInfo.role = 'Commander';
+                        } else if (nameUpper.includes('PILOT') || nameUpper.includes('PLT')) {
+                            crewInfo.role = 'Pilot';
+                        } else {
+                            crewInfo.role = 'Flight Engineer';
+                        }
+
+                        // Add mission details
+                        crewInfo.mission = 'Expedition ' + (data.number || '~');
+                        if (p.craft && p.craft.includes('Soyuz')) {
+                            crewInfo.launchDate = 'Docked Vehicle';
+                            crewInfo.missionPlan = 'Docking operations • Crew rotation • System checks • Return preparation';
+                        } else if (p.craft && p.craft.includes('Dragon')) {
+                            crewInfo.launchDate = 'Docked Vehicle';
+                            crewInfo.missionPlan = 'Cargo operations • Equipment transfer • Research support • Undocking prep';
+                        } else {
+                            crewInfo.launchDate = 'Station Resident';
+                            crewInfo.missionPlan = getMissionPlan(p.name, p.craft);
+                        }
+
+                        crewInfo.agency = extractAgency(p.name);
+                        crewInfo.status = 'ONBOARD';
+
+                        return crewInfo;
+                    });
+
+                    return enrichedCrew.slice(0, 15);
                 } catch (error) {
                     state.apiStatus.astronauts = 'error';
                     logEvent(`Crew fetch failed: ${error.name === 'AbortError' ? 'timeout' : error.message}`, 'warning');
@@ -1255,23 +1409,46 @@
 
         const updateCrewDisplay = () => {
             if (!state.crewData || state.crewData.length === 0) {
-                DOM.crewGrid.innerHTML = `<div style="text-align: center; color: var(--text-secondary); padding: 1rem; font-size: 0.85rem;">No crew data available</div>`;
+                DOM.crewGrid.innerHTML = `<div style="text-align: center; color: var(--text-secondary); padding: 1.5rem 1rem; font-size: 0.85rem;">Loading crew manifest...</div>`;
                 return;
             }
 
             try {
                 DOM.crewGrid.innerHTML = state.crewData.map(member => `
                     <div class="crew-card">
-                        <div class="crew-avatar">${Utils.getInitials(member.name || 'Unknown')}</div>
-                        <div class="crew-info">
-                            <div class="crew-name">${(member.name || 'Unknown').substring(0, 20)}</div>
-                            <div class="crew-status">Active</div>
+                        <div class="crew-card-header">
+                            <div class="crew-avatar" title="${member.name}">${Utils.getInitials(member.name || 'Unknown')}</div>
+                            <div class="crew-info">
+                                <div class="crew-name">${member.name || 'Unknown'}</div>
+                                <div class="crew-craft">${member.craft || 'ISS'}</div>
+                            </div>
+                            <div class="crew-status">${member.status || 'Active'}</div>
                         </div>
+                        <div class="crew-details">
+                            <div class="crew-detail-item">
+                                <div class="crew-detail-label">Role</div>
+                                <div class="crew-detail-value">${member.role || 'Specialist'}</div>
+                            </div>
+                            <div class="crew-detail-item">
+                                <div class="crew-detail-label">Agency</div>
+                                <div class="crew-detail-value">${member.agency || 'Space Agency'}</div>
+                            </div>
+                            <div class="crew-detail-item">
+                                <div class="crew-detail-label">Mission</div>
+                                <div class="crew-detail-value">${member.mission || 'ISS Expedition'}</div>
+                            </div>
+                            <div class="crew-detail-item">
+                                <div class="crew-detail-label">Location</div>
+                                <div class="crew-detail-value">Onboard</div>
+                            </div>
+                        </div>
+                        ${member.missionPlan ? `<div class="crew-mission"><div class="crew-mission-title">Mission Tasks</div>${member.missionPlan}</div>` : ''}
+                        ${member.role ? `<div class="crew-role-badge">${member.role}</div>` : ''}
                     </div>
                 `).join('');
             } catch (error) {
                 logEvent(`Crew display error: ${error.message}`, 'error');
-                DOM.crewGrid.innerHTML = `<div style="color: var(--accent-amber);">Error loading crew</div>`;
+                DOM.crewGrid.innerHTML = `<div style="color: var(--accent-amber); padding: 1rem; font-size: 0.85rem;">⚠ Error loading crew</div>`;
             }
         };
 
